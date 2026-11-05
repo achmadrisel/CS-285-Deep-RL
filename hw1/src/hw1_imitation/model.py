@@ -46,13 +46,27 @@ class MSEPolicy(BasePolicy):
         hidden_dims: tuple[int, ...] = (128, 128),
     ) -> None:
         super().__init__(state_dim, action_dim, chunk_size)
+        self.chunk_size = chunk_size
+        self.action_dim = action_dim
+
+        layers = []
+        in_features = state_dim
+
+        for h_dim in hidden_dims:
+            layers.append(nn.Linear(in_features, h_dim))
+            layers.append(nn.ReLU())
+            in_features = h_dim
+
+        layers.append(nn.Linear(in_features, chunk_size * action_dim))
+        self.fc = nn.Sequential(*layers)
 
     def compute_loss(
         self,
         state: torch.Tensor,
         action_chunk: torch.Tensor,
     ) -> torch.Tensor:
-        raise NotImplementedError
+        loss = nn.functional.mse_loss(self.sample_actions(state), action_chunk)
+        return loss
 
     def sample_actions(
         self,
@@ -60,7 +74,8 @@ class MSEPolicy(BasePolicy):
         *,
         num_steps: int = 10,
     ) -> torch.Tensor:
-        raise NotImplementedError
+        action_chunk = self.fc(state)
+        return action_chunk.view(-1, self.chunk_size, self.action_dim)
 
 
 class FlowMatchingPolicy(BasePolicy):
@@ -75,13 +90,33 @@ class FlowMatchingPolicy(BasePolicy):
         hidden_dims: tuple[int, ...] = (128, 128),
     ) -> None:
         super().__init__(state_dim, action_dim, chunk_size)
+        self.action_dim = action_dim
+        self.chunk_size = chunk_size
+
+        layers = []
+        in_features = state_dim + 1 + chunk_size * action_dim
+
+        for h_dim in hidden_dims:
+            layers.append(nn.Linear(in_features, h_dim))
+            layers.append(nn.ReLU())
+            in_features = h_dim
+
+        layers.append(nn.Linear(in_features, chunk_size * action_dim))
+        self.fc = nn.Sequential(*layers)
 
     def compute_loss(
         self,
         state: torch.Tensor,
         action_chunk: torch.Tensor,
     ) -> torch.Tensor:
-        raise NotImplementedError
+        ac_noise = torch.randn(state.size(0), self.chunk_size, self.action_dim, device=state.device, dtype=state.dtype)
+        tau = torch.rand(state.size(0), 1, device=state.device, dtype=state.dtype)
+        noisy_action = tau.unsqueeze(-1) * action_chunk + (1 - tau.unsqueeze(-1)) * ac_noise
+        velocity = self.fc(torch.cat([state, tau, noisy_action.flatten(start_dim=1)], dim=1))
+        velocity = velocity.view(-1, self.chunk_size, self.action_dim)
+        loss = nn.functional.mse_loss(velocity, (action_chunk - ac_noise))
+        return loss
+
 
     def sample_actions(
         self,
@@ -89,7 +124,18 @@ class FlowMatchingPolicy(BasePolicy):
         *,
         num_steps: int = 10,
     ) -> torch.Tensor:
-        raise NotImplementedError
+        action_chunk = torch.randn(state.size(0), self.chunk_size * self.action_dim, device=state.device, dtype=state.dtype)
+        dt = 1 / num_steps
+
+        with torch.no_grad():
+            for k in range(num_steps):
+                tau = torch.full((state.size(0), 1), k * dt, device=state.device, dtype=state.dtype)
+                input = torch.cat([state, tau, action_chunk], dim=1)
+                velocity = self.fc(input)
+                action_chunk = action_chunk + dt * velocity
+
+        action_chunk = action_chunk.view(-1, self.chunk_size, self.action_dim)
+        return action_chunk
 
 
 PolicyType: TypeAlias = Literal["mse", "flow"]
