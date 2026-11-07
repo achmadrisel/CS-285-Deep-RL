@@ -7,6 +7,7 @@ from typing import Literal, TypeAlias
 
 import torch
 from torch import nn
+from torch.nn import functional as F
 
 
 class BasePolicy(nn.Module, metaclass=abc.ABCMeta):
@@ -46,9 +47,6 @@ class MSEPolicy(BasePolicy):
         hidden_dims: tuple[int, ...] = (128, 128),
     ) -> None:
         super().__init__(state_dim, action_dim, chunk_size)
-        self.chunk_size = chunk_size
-        self.action_dim = action_dim
-
         layers = []
         in_features = state_dim
 
@@ -65,7 +63,7 @@ class MSEPolicy(BasePolicy):
         state: torch.Tensor,
         action_chunk: torch.Tensor,
     ) -> torch.Tensor:
-        loss = nn.functional.mse_loss(self.sample_actions(state), action_chunk)
+        loss = F.mse_loss(self.sample_actions(state), action_chunk)
         return loss
 
     def sample_actions(
@@ -90,9 +88,6 @@ class FlowMatchingPolicy(BasePolicy):
         hidden_dims: tuple[int, ...] = (128, 128),
     ) -> None:
         super().__init__(state_dim, action_dim, chunk_size)
-        self.action_dim = action_dim
-        self.chunk_size = chunk_size
-
         layers = []
         in_features = state_dim + 1 + chunk_size * action_dim
 
@@ -114,7 +109,7 @@ class FlowMatchingPolicy(BasePolicy):
         noisy_action = tau.unsqueeze(-1) * action_chunk + (1 - tau.unsqueeze(-1)) * ac_noise
         velocity = self.fc(torch.cat([state, tau, noisy_action.flatten(start_dim=1)], dim=1))
         velocity = velocity.view(-1, self.chunk_size, self.action_dim)
-        loss = nn.functional.mse_loss(velocity, (action_chunk - ac_noise))
+        loss = F.mse_loss(velocity, (action_chunk - ac_noise))
         return loss
 
 

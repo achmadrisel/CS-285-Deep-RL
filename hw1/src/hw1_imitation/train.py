@@ -20,7 +20,7 @@ from hw1_imitation.data import (
     load_pusht_zarr,
 )
 from hw1_imitation.model import build_policy, PolicyType
-from hw1_imitation.evaluation import Logger
+from hw1_imitation.evaluation import Logger, evaluate_policy
 
 LOGDIR_PREFIX = "exp"
 
@@ -128,7 +128,39 @@ def run_training(config: TrainConfig) -> None:
     logger = Logger(log_dir)
 
     ### TODO: PUT YOUR MAIN TRAINING LOOP HERE ###
+    optimizer = torch.optim.Adam(model.parameters(), lr=config.lr, weight_decay=config.weight_decay)
 
+    counter = 0
+    for _ in range(config.num_epochs):
+        for state, action_chunk in loader:
+            state, action_chunk = state.to(device), action_chunk.to(device)
+            loss = model.compute_loss(state, action_chunk)
+            optimizer.zero_grad()
+            loss.backward()
+            optimizer.step()
+            counter += 1
+
+            if counter % config.log_interval == 0:
+                if counter == config.log_interval:
+                    log_data: dict[str, float] = {
+                        "train/loss": loss.item(),
+                        "eval/mean_reward": float("nan")
+                    }
+                else:
+                    log_data: dict[str, float] = {
+                        "train/loss": loss.item()
+                    }
+                logger.log(log_data, step=counter)
+
+            if counter % config.eval_interval == 0:
+                evaluate_policy(model, normalizer, device, config.chunk_size, config.video_size,
+                                config.num_video_episodes, config.flow_num_steps, counter, logger)
+                model.train()
+
+    if counter % config.eval_interval != 0:
+        evaluate_policy(model, normalizer, device, config.chunk_size, config.video_size,
+                       config.num_video_episodes, config.flow_num_steps, counter, logger)
+    
     logger.dump_for_grading()
 
 
