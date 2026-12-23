@@ -49,4 +49,26 @@ def iter_minibatches(
     # - Slice ALL tensor fields consistently with the same minibatch indices.
     # - Keep task_names / completion_texts aligned with the same indices when present.
     # - If device is not None, move the minibatch to that device before yielding.
-    raise NotImplementedError("student TODO: iter_minibatches")
+    if shuffle:
+        permute = torch.randperm(batch.input_ids.shape[0], generator=generator)
+    else:
+        permute = torch.arange(batch.input_ids.shape[0])
+
+    for i in range(0, batch.input_ids.shape[0], minibatch_size):
+        batch_idx = permute[i:i+minibatch_size]
+        idx_list = batch_idx.tolist()
+        batch_x: RolloutBatch = RolloutBatch(
+            input_ids=batch.input_ids[batch_idx],
+            attention_mask=batch.attention_mask[batch_idx],
+            completion_mask=batch.completion_mask[batch_idx],
+            old_logprobs=batch.old_logprobs[batch_idx],
+            ref_logprobs=batch.ref_logprobs[batch_idx],
+            rewards=batch.rewards[batch_idx],
+            advantages=batch.advantages[batch_idx],
+            task_names=[batch.task_names[j] for j in idx_list] if batch.task_names is not None else None,
+            completion_texts=[batch.completion_texts[k] for k in idx_list] if batch.completion_texts is not None else None
+        )
+        if device is not None:
+            batch_x = batch_x.to(device)
+        yield batch_x
+    #raise NotImplementedError("student TODO: iter_minibatches")
